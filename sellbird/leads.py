@@ -39,6 +39,27 @@ _EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,
 
 NEVER_EMAIL_NOTE = "They are on your never-email list, so no answer was drafted."
 NO_ADDRESS_NOTE = "There is no email address to answer."
+INVALID_ADDRESS_NOTE = ("Their mail server says this address doesn't exist, so no answer was "
+                        "drafted. Check it with them another way.")
+
+
+def has_verifier(env) -> bool:
+    """A verifier is set up: your own SMTP check, or a paid key."""
+    if env is None:
+        return False
+    return (getattr(env, "email_verifier", "") == "smtp"
+            or any(getattr(env, k, "") for k in ("zerobounce_api_key", "reoon_api_key", "hunter_api_key")))
+
+
+async def check_address(email: str, env) -> str:
+    """Grade a lead's address the way a found one is graded (the verifier in
+    .env: EMAIL_VERIFIER=smtp, or the paid keys). "guess" when it can't tell
+    or anything goes wrong: a lead is never lost to a failed check."""
+    from sellbird.integrations.email_finder import verify_published_address
+    try:
+        return await verify_published_address(email, env) or "guess"
+    except Exception:
+        return "guess"
 
 
 def _clean(value, limit: int = 200) -> str:
@@ -69,9 +90,14 @@ def their_words(lead: dict) -> str:
 async def add_lead(state, config=None, *, email: str = "", phone: str = "", name: str = "",
                    company: str = "", title: str = "", message: str = "", form_name: str = "",
                    fields: dict | None = None, source: str = "form", via: str = "you",
-                   source_url: str = "", dedup_key: str = "", mailbox_id: str = "") -> dict:
+                   source_url: str = "", dedup_key: str = "", mailbox_id: str = "",
+                   env=None) -> dict:
     """Record one lead and its person. Returns ``success``, the ``lead_id``,
-    the ``prospect_id``, whether the person is new, and a plain ``message``."""
+    the ``prospect_id``, whether the person is new, and a plain ``message``.
+
+    With ``env``, a new person's address (or a known person's unchecked one)
+    is checked first. An address its server says doesn't exist is recorded,
+    but held: no answer is drafted to it."""
     email = _clean(email).lower()
     name, company, title = _clean(name, 120), _clean(company), _clean(title)
     message = str(message or "").strip()[:MAX_MESSAGE]
@@ -92,16 +118,25 @@ async def add_lead(state, config=None, *, email: str = "", phone: str = "", name
     known = bool(prospect_id)
     blocked = await state.is_suppressed(email) if email else None
 
+    email_status = "guess"
+    unchecked = person is None or (person.email_status or "guess") == "guess"
+    if has_verifier(env) and email and not blocked and unchecked:
+        email_status = await check_address(email, env)
+        if person is not None and email_status != "guess":
+            await state.update_prospect_email(prospect_id, email, email_status)
+
     note, status = "", "new"
     if blocked:
         note, status = NEVER_EMAIL_NOTE, "held"
     elif not email:
         note = NO_ADDRESS_NOTE
+    elif email_status == "invalid":
+        note, status = INVALID_ADDRESS_NOTE, "held"
 
     if not known and not blocked:
         first, _, last = name.partition(" ")
         prospect_id = await state.add_prospect(Prospect(
-            first_name=first, last_name=last.strip(), email=email, email_status="guess",
+            first_name=first, last_name=last.strip(), email=email, email_status=email_status,
             phone=number, title=title, company=company, source=source,
             source_url=_clean(source_url, 500)), lead_source=source)
     elif known and not blocked:

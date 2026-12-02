@@ -938,6 +938,11 @@ class EnvConfig(BaseModel):
     tinyfish_api_key: str = ""
     reoon_api_key: str = ""
     zerobounce_api_key: str = ""
+    # "smtp" checks addresses with Sellbird's own SMTP check and no paid
+    # verifier (integrations/smtp_verifier.py); smtp_verify_from is the
+    # sender it names in that conversation.
+    email_verifier: str = ""
+    smtp_verify_from: str = ""
     # Native mail providers (channels.email.provider: gmail | smtp)
     gmail_client_id: str = ""
     gmail_client_secret: str = ""
@@ -1084,6 +1089,8 @@ def load_env() -> EnvConfig:
         tinyfish_api_key=os.getenv("TINYFISH_API_KEY", "").strip(),
         reoon_api_key=os.getenv("REOON_API_KEY", "").strip(),
         zerobounce_api_key=os.getenv("ZEROBOUNCE_API_KEY", "").strip(),
+        email_verifier=os.getenv("EMAIL_VERIFIER", "").strip().lower(),
+        smtp_verify_from=os.getenv("SMTP_VERIFY_FROM", "").strip(),
         gmail_client_id=os.getenv("GMAIL_CLIENT_ID", "").strip(),
         gmail_client_secret=os.getenv("GMAIL_CLIENT_SECRET", "").strip(),
         smtp_host=os.getenv("SMTP_HOST", "").strip(),

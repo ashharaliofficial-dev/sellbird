@@ -24,6 +24,8 @@ def client(monkeypatch):
     with tempfile.TemporaryDirectory() as tmp:
         db = Path(tmp) / "sellbird.db"
         monkeypatch.setattr(dash, "DB_PATH", db)
+        # Never the real .env: its keys would make real calls (a lead's address check).
+        monkeypatch.setattr(dash, "ENV_FILE", Path(tmp) / ".env")
         monkeypatch.setattr(dash, "WEB_DIR", Path(__file__).resolve().parent.parent / "sellbird" / "web")
         dash.token_store.configure(Path(tmp) / "data" / "dashboard-token")
         token = dash.token_store.get()

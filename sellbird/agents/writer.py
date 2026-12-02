@@ -247,7 +247,8 @@ class Writer:
             await self.state.delete_setting(EMAIL_RULES_PROBLEM_KEY)
 
         # Get prospects that haven't been contacted yet
-        new_prospects = await self.state.get_prospects_by_status("new")
+        # Leads came to you: they get an answer, never a cold sequence.
+        new_prospects = await self.state.get_prospects_by_status("new", cold_only=True)
         if not new_prospects:
             logger.info("Writer: No new prospects to write for.")
             return

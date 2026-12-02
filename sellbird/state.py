@@ -36,6 +36,11 @@ from sellbird.storage import BUSY_TIMEOUT_SECONDS  # noqa: E402,F401 (re-exporte
 # Email statuses the Writer drafts for. Shared with the heartbeat so it only
 # chooses write_campaign when there is something the Writer will act on.
 WRITABLE_EMAIL_STATUSES = ("verified", "risky")
+# Where a person must have come from to get a cold sequence. Leads (a form,
+# a call, a referral...) came to you: they get an answer, not cold email.
+COLD_SOURCES = ("cold_email", "import")
+_COLD_SOURCE_SQL = ("COALESCE(NULLIF(lead_source, ''), 'cold_email') IN ("
+                    + ", ".join(f"'{s}'" for s in COLD_SOURCES) + ")")
 # Settings key, per prospect: the user emailed them by hand from the
 # dashboard. Its value is the status they had before, so undo is exact; its
 # presence tells the Sender never to email them as well.
@@ -1001,11 +1006,14 @@ class StateManager:
                 row = await cursor.fetchone()
                 return self._prospect_from_row(row) if row else None
 
-    async def get_prospects_by_status(self, status: str) -> list[Prospect]:
+    async def get_prospects_by_status(self, status: str, *, cold_only: bool = False) -> list[Prospect]:
+        """``cold_only`` leaves out people who came to you (leads): they get
+        an answer, never a cold sequence."""
+        cold = f" AND {_COLD_SOURCE_SQL}" if cold_only else ""
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
-                "SELECT * FROM prospects WHERE status = ? ORDER BY created_at DESC",
+                f"SELECT * FROM prospects WHERE status = ?{cold} ORDER BY created_at DESC",
                 (status,),
             ) as cursor:
                 rows = await cursor.fetchall()
@@ -3149,7 +3157,8 @@ class StateManager:
             async with db.execute(
                 f"""SELECT COUNT(*) FROM prospects p
                     WHERE status = 'new' AND email != ''
-                      AND email_status IN ({marks}) AND NOT {_company_answered('p')}""",
+                      AND email_status IN ({marks}) AND NOT {_company_answered('p')}
+                      AND {_COLD_SOURCE_SQL}""",
                 WRITABLE_EMAIL_STATUSES,
             ) as cursor:
                 return (await cursor.fetchone())[0]

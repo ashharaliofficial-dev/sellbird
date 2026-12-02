@@ -1192,9 +1192,14 @@ def cmd_leads(args):
                 config = load_config()
             except Exception:
                 config = None
+            try:
+                from sellbird.config import load_env
+                env = load_env()
+            except Exception:
+                env = None
             return await leads.add_lead(
                 state, config, email=args.email, phone=args.phone, name=args.name, company=args.company,
-                message=args.message, form_name=args.form, source=args.source, via="cli")
+                message=args.message, form_name=args.form, source=args.source, via="cli", env=env)
         return await state.get_leads(limit=args.limit)
 
     result = asyncio.run(_run())

@@ -1213,7 +1213,7 @@ class Handler:
             self.state, self.config, email=found["email"], name=found["name"], phone=found["phone"],
             company=found["company"], message=found["message"], form_name=found["form_name"],
             fields=found["fields"], source="form", via="form_email", dedup_key=key,
-            mailbox_id=mailbox_id or "")
+            mailbox_id=mailbox_id or "", env=self.env)
         if result.get("success") and not result.get("duplicate"):
             logger.info("Handler: a form notification became a lead"
                         + (" (a new person)." if result.get("new_person") else "."))

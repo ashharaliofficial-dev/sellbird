@@ -87,6 +87,11 @@ function sameOriginUrl(path) {
   return url.origin === window.location.origin ? url : null;
 }
 
+function isLoopbackPage() {
+  const host = (window.location.hostname || '').toLowerCase();
+  return host === 'localhost' || host === '[::1]' || host === '::1' || /^127\./.test(host);
+}
+
 // fetch() for this dashboard's own API, with the token attached. Refuses
 // anything that isn't same-origin, and never follows redirects.
 function authFetch(path, opts) {
@@ -97,6 +102,11 @@ function authFetch(path, opts) {
   const headers = new Headers(o.headers || {});
   const token = authToken();
   if (token) headers.set('Authorization', 'Bearer ' + token);
+  // Developer mode (SELLBIRD_DEV_MODE) through a free ngrok tunnel: ngrok
+  // answers a browser request that carries no cookie with its "you are about
+  // to visit" page instead of the API. This header skips that page. Sent only
+  // to this origin, and only when the page isn't on this machine.
+  if (!isLoopbackPage()) headers.set('ngrok-skip-browser-warning', '1');
   o.headers = headers;
   o.mode = 'same-origin';
   o.credentials = 'omit';

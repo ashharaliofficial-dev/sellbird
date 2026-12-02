@@ -677,6 +677,15 @@ async def _verify_candidate(email: str, mx_type: str, env) -> tuple[Optional[str
 
     catch_all_seen = False
 
+    # EMAIL_VERIFIER=smtp: the user's own check replaces the paid verifiers
+    # for every domain (sellbird/integrations/smtp_verifier.py).
+    if getattr(env, "email_verifier", "") == "smtp":
+        from sellbird.integrations.smtp_verifier import verify_own
+        verdict = await verify_own(email, getattr(env, "smtp_verify_from", ""))
+        if verdict is None:
+            return None, False
+        return _status_from_verdict(verdict), bool(verdict.get("catch_all"))
+
     # Big providers: ZeroBounce first (its engine cracks their catch-alls),
     # then Reoon, then Hunter. SMTP is useless/misleading here.
     if mx_type in ("google", "microsoft", "gateway"):

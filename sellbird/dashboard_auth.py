@@ -291,6 +291,56 @@ def is_loopback(host: str) -> bool:
         return False
 
 
+# ── Developer mode: reaching the dashboard through a public tunnel ──
+#
+# Off unless SELLBIRD_DEV_MODE is set in .env. On, the dashboard also answers
+# to the hostnames in SELLBIRD_DEV_HOSTS (exact names, or "*.suffix"), by
+# default ngrok's, and accepts https:// origins on them, so a tunnel such as
+# `ngrok http 5555` works without rewriting headers. Everything else stays:
+# it still listens on loopback only, every API call still needs the token,
+# and other websites are still refused. Read once when the dashboard starts.
+
+DEV_MODE_ENV = "SELLBIRD_DEV_MODE"
+DEV_HOSTS_ENV = "SELLBIRD_DEV_HOSTS"
+DEFAULT_DEV_HOSTS = ("*.ngrok-free.dev", "*.ngrok-free.app", "*.ngrok.dev",
+                     "*.ngrok.app", "*.ngrok.io")
+_DEV_HOST_RE = re.compile(r"(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+")
+_dev_hosts: tuple[str, ...] = ()
+
+
+def configure_dev_mode(environ=None) -> tuple[str, ...]:
+    """Turn developer mode on or off from the environment; returns the host
+    patterns now accepted (empty when off). A malformed pattern raises
+    ValueError rather than being skipped."""
+    global _dev_hosts
+    environ = os.environ if environ is None else environ
+    on = (environ.get(DEV_MODE_ENV) or "").strip().lower() in ("1", "true", "yes", "on")
+    if not on:
+        _dev_hosts = ()
+        return ()
+    raw = [p.strip().lower().rstrip(".") for p in (environ.get(DEV_HOSTS_ENV) or "").split(",")]
+    patterns = tuple(p for p in raw if p) or DEFAULT_DEV_HOSTS
+    bad = [p for p in patterns if not _DEV_HOST_RE.fullmatch(p) or is_loopback(p.lstrip("*."))]
+    if bad:
+        _dev_hosts = ()
+        raise ValueError(f"{DEV_HOSTS_ENV} has hostnames Sellbird can't use: {', '.join(bad)}. "
+                         "Use names like my-tunnel.ngrok-free.dev or *.ngrok-free.dev.")
+    _dev_hosts = patterns
+    return patterns
+
+
+def is_dev_host(host: str) -> bool:
+    """True when developer mode is on and ``host`` matches one of its patterns."""
+    for pattern in _dev_hosts:
+        if pattern.startswith("*."):
+            suffix = pattern[1:]
+            if host.endswith(suffix) and len(host) > len(suffix):
+                return True
+        elif host == pattern:
+            return True
+    return False
+
+
 # ── Sign-in links for the agent's browser pane ──
 #
 # The coding agent can open the dashboard in its app's built-in browser pane
@@ -497,10 +547,15 @@ class DashboardGuard:
         # 1. Host, before anything else.
         hosts = headers.get("host", [])
         host = parse_host(hosts[0]) if len(hosts) == 1 else None
-        if host is None or not is_loopback(host):
+        dev_host = host is not None and is_dev_host(host)
+        if host is None or not (is_loopback(host) or dev_host):
             return await deny(400, "bad_host",
                               "This dashboard only answers to localhost / 127.0.0.1.")
         host_header = hosts[0].lower()
+        # A tunnel serves the page over https on its own name.
+        own_origins = {f"http://{host_header}"}
+        if dev_host:
+            own_origins.add(f"https://{host_header}")
 
         # A card's click (CARD_NAV_PATH): its own rules, a pass in the body
         # instead of a token. Nothing else is reachable this way.
@@ -530,7 +585,7 @@ class DashboardGuard:
                       and headers.get("sec-fetch-mode", [""])[0] == "navigate"
                       and headers.get("sec-fetch-dest", [""])[0] == "document")
         origins = headers.get("origin", [])
-        if origins and (len(origins) != 1 or origins[0].lower() != f"http://{host_header}"):
+        if origins and (len(origins) != 1 or origins[0].lower() not in own_origins):
             if not navigation:
                 return await deny(403, "cross_origin", "Cross-origin requests are refused.")
         site = headers.get("sec-fetch-site", [])

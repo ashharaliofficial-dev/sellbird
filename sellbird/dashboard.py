@@ -319,6 +319,7 @@ async def get_setup_status():
     # 4. Email verification (needed for addresses to be sendable, not 'guess')
     from sellbird import recommended
     verifier_set = _has("REOON_API_KEY") or _has("ZEROBOUNCE_API_KEY") or _has("HUNTER_API_KEY")
+    verifier_set = verifier_set or os.getenv("EMAIL_VERIFIER", "").strip().lower() == "smtp"
     checks.append({
         "id": "verifier", "label": "Add a key for checking addresses",
         "done": verifier_set,
@@ -1582,7 +1583,7 @@ async def add_lead_route(request: Request):
         title=str(body.get("title") or ""), message=str(body.get("message") or ""),
         form_name=str(body.get("form_name") or ""), fields=fields,
         source=str(body.get("source") or "form"), source_url=str(body.get("source_url") or ""),
-        via=_who(request))
+        via=_who(request), env=_lead_env())
     if not result["success"]:
         return JSONResponse(result, status_code=400)
     answer = str(body.get("answer") or "").strip()
@@ -1630,6 +1631,22 @@ def _load_dotenv_now() -> None:
     """Pick up keys added to .env since the dashboard started."""
     from dotenv import load_dotenv
     load_dotenv(ENV_FILE, override=False)
+
+
+def _lead_env():
+    """The verifier settings in .env a new lead's address is checked with, or
+    None (the lead is then kept unchecked, as before)."""
+    try:
+        from dotenv import dotenv_values
+        from sellbird.config import EnvConfig
+        values = {k: (v or "").strip() for k, v in dotenv_values(ENV_FILE).items()}
+        return EnvConfig(email_verifier=values.get("EMAIL_VERIFIER", "").lower(),
+                         smtp_verify_from=values.get("SMTP_VERIFY_FROM", ""),
+                         zerobounce_api_key=values.get("ZEROBOUNCE_API_KEY", ""),
+                         reoon_api_key=values.get("REOON_API_KEY", ""),
+                         hunter_api_key=values.get("HUNTER_API_KEY", ""))
+    except Exception:
+        return None
 
 
 @app.get("/api/mentions")
@@ -4762,12 +4779,21 @@ def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
     try:
         bind = _check_loopback_bind(host)
         url = dashboard_url(host, port)
-    except (DashboardSetupError, auth.TokenError) as e:
+        _load_dotenv_now()
+        dev_hosts = auth.configure_dev_mode()
+    except (DashboardSetupError, auth.TokenError, ValueError) as e:
         raise DashboardSetupError(str(e)) from e
 
     print(f"\n  Sellbird Dashboard running. Open this link to unlock it:\n\n    {url}\n")
     print(f"  The token is stored in {token_store.path} (owner-only). Keep the link")
     print("  private; anyone with it can use the dashboard. Press Ctrl+C to stop.\n")
+    if dev_hosts:
+        print("  DEVELOPER MODE is on (SELLBIRD_DEV_MODE in .env). The dashboard also")
+        print(f"  answers to: {', '.join(dev_hosts)}")
+        print("  Run `ngrok http " + str(port) + "` (no header rewriting) and open the tunnel's")
+        print("  address with the same #token=… ending. Anyone with the token can approve")
+        print("  and send email: pause sending while the tunnel is up, and turn this off")
+        print("  when you're done.\n")
     if os.name == "nt":
         print("  Windows: the token file is protected by your folder's permissions,")
         print("  not POSIX file modes.\n")
